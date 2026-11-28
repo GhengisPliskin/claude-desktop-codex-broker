@@ -5,7 +5,7 @@
 //
 //   node scripts/configure-codex.mjs                 # ensure keep-awake
 //   node scripts/configure-codex.mjs --https-only    # + HTTPS-only ChatGPT provider
-//   node scripts/configure-codex.mjs --model gpt-6-astra --effort ultra
+//   node scripts/configure-codex.mjs --model astra --effort ultra
 //   node scripts/configure-codex.mjs --verify        # report; exit 1 if keep-awake is off
 //
 // What it manages (and nothing else — every other line is preserved verbatim):
@@ -13,12 +13,17 @@
 //   model_provider / [model_providers.chatgpt_http]   with --https-only
 //   model = ... / model_reasoning_effort = ...        with --model / --effort
 //
+// --model takes a line name ("astra", "sol"), resolved to that line's newest
+// exact id in Codex's catalog (server/lib/models.mjs), or an exact id as is.
+// config.toml always gets the exact id, because Codex needs one.
+//
 // Backs up to config.toml.bak-<timestamp> before any write; no write, no
 // backup. Honors CODEX_HOME (Codex's own override) for the config location.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { codexHome, resolveModelName } from "../server/lib/models.mjs";
 
 const HTTPS_PROVIDER = "chatgpt_http";
 const HTTPS_BLOCK = [
@@ -52,8 +57,7 @@ export function parseArgs(argv) {
 }
 
 export function configPath(env = process.env) {
-  const home = env.CODEX_HOME && env.CODEX_HOME.trim() ? env.CODEX_HOME.trim() : path.join(os.homedir(), ".codex");
-  return path.join(home, "config.toml");
+  return path.join(codexHome(env), "config.toml");
 }
 
 // --- TOML line surgery ------------------------------------------------------
@@ -192,6 +196,11 @@ function main() {
     process.exit(r.keepAwake ? 0 : 1);
   }
 
+  if (opts.model) {
+    const exact = resolveModelName(opts.model);
+    if (exact !== opts.model) console.log(`model: ${opts.model} -> ${exact}`);
+    opts.model = exact;
+  }
   const { text, changes } = applyChanges(existing, opts);
   if (changes.length === 0) {
     console.log(`config: ${file}\nno changes needed`);

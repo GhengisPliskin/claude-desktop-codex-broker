@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { computeCodexBinary, resolveGhBinary, resolveGitBinary } from "../server/lib/util.mjs";
+import { EXECUTOR_LINE, RELIEF_LINE, isLineName, lineOf, newestInLine } from "../server/lib/models.mjs";
 import { configPath, report as codexConfigReport } from "./configure-codex.mjs";
 import { depsHash } from "./update-broker.mjs";
 
@@ -26,7 +27,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
 
 export const MIN_NODE = [18, 18, 0];
-// First Codex CLI whose model catalog accepts gpt-6-astra (CLAUDE.md step 1).
+// Oldest supported Codex CLI: the first whose catalog had an Astra model
+// (gpt-6-astra; CLAUDE.md step 1). Newer Astras are checked by codex-model.
 export const MIN_CODEX = [0, 153, 1];
 
 export function parseVersion(text) {
@@ -120,51 +122,92 @@ export function claudeModelVerdict(settings, env = {}, { runningModel = null, se
 // The executor's required default effort (skill/SKILL.md; configure-codex).
 export const EXECUTOR_EFFORT = "ultra";
 
-// Rank Codex's catalog (~/.codex/models_cache.json). Only models Codex lists,
-// that the API supports, and that carry a numeric priority can be ranked; lower
-// priority = ranked higher; ties share a rank.
-export function rankCatalog(catalog) {
-  return (catalog?.models || [])
-    .filter((m) => m && m.visibility === "list" && m.supported_in_api !== false && Number.isFinite(m.priority) && m.slug)
-    .sort((a, b) => a.priority - b.priority || a.slug.localeCompare(b.slug));
-}
-
-// Codex's executor should be the top of the catalog at `ultra` by default. The
-// model the broker actually uses is CODEX_MODEL when set (resolveModel in
-// server/lib/util.mjs), else config.toml. The relief executor is the next-ranked
-// model after the executor; it is reported so it is never hardcoded.
+// Codex's executor is the newest Astra in Codex's own catalog
+// (~/.codex/models_cache.json), at `ultra` by default; the relief executor is
+// the newest Sol (server/lib/models.mjs). "Newest" is the slug's version, not
+// the catalog's priority, which ranks lines against each other. The model the
+// broker actually uses is CODEX_MODEL when set (resolveModel in
+// server/lib/util.mjs), else config.toml; both hold exact ids. Fixes name the
+// line, or an id just read from the catalog, never a hardcoded version.
 export function codexModelVerdict({ model, effort, envModel = null }, catalog) {
-  const ranked = rankCatalog(catalog);
-  if (ranked.length === 0) {
-    return { status: "warn", summary: "Codex's model catalog isn't cached, or no model in it can be ranked", fix: "run any codex command once, then re-run this check" };
+  const models = (catalog?.models || []).filter((m) => m && m.slug);
+  if (models.length === 0) {
+    return { status: "warn", summary: "Codex's model catalog isn't cached", fix: "run `codex debug models` once to fetch it, then re-run this check" };
   }
-  const tops = ranked.filter((m) => m.priority === ranked[0].priority);
-  const topSlug = tops[0].slug;
-  const switchFix = `node scripts/configure-codex.mjs --model ${topSlug} --effort ${EXECUTOR_EFFORT} (tell the user; never switch silently)`;
-  const problems = [];
+  const levelsOf = (slug) => (models.find((m) => m.slug === slug)?.supported_reasoning_levels || []).map((l) => l?.effort).filter(Boolean);
+  const executor = newestInLine(catalog, EXECUTOR_LINE);
+  const relief = newestInLine(catalog, RELIEF_LINE);
+  const reliefNote = relief ? `; relief: ${relief}` : "; no Sol model is listed for relief";
+  if (!executor) {
+    if (models.some((m) => m.visibility === "list" && lineOf(m.slug) === EXECUTOR_LINE)) {
+      return {
+        status: "warn",
+        summary: `Astra is listed but not available through the API${reliefNote}`,
+        fix: "check that this Codex login (plan or API key) includes Astra, then run `codex debug models` and re-run this check; leave the executor on Astra meanwhile",
+        relief,
+      };
+    }
+    // Offer the fallback only when it can run, at an effort the Sol lists.
+    const reliefLevels = relief ? levelsOf(relief) : [];
+    const reliefEffort = reliefLevels.includes(EXECUTOR_EFFORT) ? EXECUTOR_EFFORT : reliefLevels.at(-1);
+    const askFirst = "; if Astra is still missing, ask the user before falling back with";
+    let fallback = "; no Sol is listed either, so there is no fallback to offer: ask the user";
+    if (relief && reliefEffort) fallback = `${askFirst} node scripts/configure-codex.mjs --model ${RELIEF_LINE} --effort ${reliefEffort}`;
+    else if (relief) fallback = `${askFirst} node scripts/configure-codex.mjs --model ${RELIEF_LINE} (the catalog lists no effort levels for ${relief}, so check its effort first)`;
+    return {
+      status: "warn",
+      summary: `Codex's catalog lists no Astra model (access may have lapsed)${reliefNote}`,
+      fix: `run \`codex debug models\` to refresh the catalog${fallback}`,
+      relief,
+    };
+  }
+  // CODEX_MODEL is the broker's default and, like config.toml, must be an exact
+  // id: resolveModel rejects a line name there, which would follow new models
+  // silently. config.toml can't fix an override, so its fixes target CODEX_MODEL.
+  if (envModel && isLineName(envModel)) {
+    return {
+      status: "warn",
+      summary: `CODEX_MODEL=${envModel} is a line name, which the broker rejects there (the default model stays pinned)${reliefNote}`,
+      fix: `remove CODEX_MODEL from the broker's registration so config.toml applies, or set it to the exact id ${executor} (tell the user; never switch silently)`,
+      relief,
+    };
+  }
+  const tell = " (tell the user; never switch silently)";
+  const modelFix = envModel
+    ? `set CODEX_MODEL to ${executor}, or remove it from the broker's registration so config.toml applies${tell}`
+    : `node scripts/configure-codex.mjs --model ${EXECUTOR_LINE} --effort ${EXECUTOR_EFFORT}${tell}`;
+  const source = envModel ? `CODEX_MODEL=${envModel} (overrides config.toml): ` : "";
+  const warn = (summary, fix = modelFix) => ({ status: "warn", summary: source + summary + reliefNote, fix, relief });
   const effective = envModel || model;
-  if (envModel) problems.push(`CODEX_MODEL=${envModel} overrides config.toml for delegations without an explicit model`);
-  if (!effective) {
-    return { status: "warn", summary: `no model in config.toml; the newest is ${topSlug}`, fix: switchFix };
+  if (!effective) return warn(`no model in config.toml; the newest Astra is ${executor}`);
+  const mine = models.find((m) => m.slug === effective);
+  if (!mine) return warn(`${effective} is not in Codex's catalog (misspelled or retired); the newest Astra is ${executor}`);
+  if (mine.visibility !== "list" || mine.supported_in_api === false) {
+    return warn(`${effective} is hidden or unsupported in the API; the newest Astra is ${executor}`);
   }
-  const mine = ranked.find((m) => m.slug === effective);
-  if (!mine) {
-    const known = (catalog.models || []).find((m) => m.slug === effective);
-    const why = known ? "is hidden, unsupported in the API, or unranked in Codex's catalog" : "is not in Codex's catalog (misspelled or retired)";
-    return { status: "warn", summary: `${effective} ${why}; the newest is ${topSlug}`, fix: switchFix };
+  // Each problem is about the model (fixed where the model is set) or the effort (always config.toml).
+  const problems = [];
+  if (effective !== executor) {
+    problems.push({ kind: "model", text: lineOf(effective) === EXECUTOR_LINE
+      ? `newer Astra available: ${executor}`
+      : `${effective} is not an Astra model; the newest Astra is ${executor}` });
   }
-  if (!tops.includes(mine)) problems.push(`newer model available: ${topSlug} (${tops[0].display_name || topSlug})`);
-  const levels = (mine.supported_reasoning_levels || []).map((l) => l?.effort).filter(Boolean);
-  if (!effort) problems.push(`no default effort in config.toml; the hierarchy's default is ${EXECUTOR_EFFORT}`);
-  else if (effort !== EXECUTOR_EFFORT) problems.push(`default effort is ${effort}; the hierarchy's default is ${EXECUTOR_EFFORT}`);
-  if (levels.length === 0) problems.push(`the catalog lists no effort levels for ${effective}, so ${effort || EXECUTOR_EFFORT} can't be verified`);
-  else if (effort && !levels.includes(effort)) problems.push(`effort "${effort}" isn't supported by ${effective} (${levels.join(", ")})`);
-  if (mine.upgrade?.retirement_at) problems.push(`${effective} retires ${String(mine.upgrade.retirement_at).slice(0, 10)}`);
-  const relief = ranked.find((m) => m.slug !== mine.slug)?.slug || null;
-  const reliefNote = relief ? `; relief: ${relief}` : "";
-  return problems.length
-    ? { status: "warn", summary: problems.join("; ") + reliefNote, fix: switchFix, relief }
-    : { status: "ok", summary: `${effective} at ${effort} is the newest in Codex's catalog${reliefNote}`, relief };
+  const levels = levelsOf(effective);
+  if (!effort) problems.push({ kind: "effort", text: `no default effort in config.toml; the hierarchy's default is ${EXECUTOR_EFFORT}` });
+  else if (effort !== EXECUTOR_EFFORT) problems.push({ kind: "effort", text: `default effort is ${effort}; the hierarchy's default is ${EXECUTOR_EFFORT}` });
+  if (levels.length === 0) problems.push({ kind: "effort", text: `the catalog lists no effort levels for ${effective}, so ${effort || EXECUTOR_EFFORT} can't be verified` });
+  else if (effort && !levels.includes(effort)) problems.push({ kind: "effort", text: `effort "${effort}" isn't supported by ${effective} (${levels.join(", ")})` });
+  if (mine.upgrade?.retirement_at) problems.push({ kind: "model", text: `${effective} retires ${String(mine.upgrade.retirement_at).slice(0, 10)}` });
+  if (problems.length === 0) {
+    const via = envModel ? " (via CODEX_MODEL)" : "";
+    return { status: "ok", summary: `${effective} at ${effort} is the newest Astra in Codex's catalog${via}${reliefNote}`, relief };
+  }
+  // Without CODEX_MODEL one configure command fixes both; with it, model and effort live in different places.
+  const has = (kind) => problems.some((p) => p.kind === kind);
+  const fixes = !envModel
+    ? [modelFix]
+    : [...(has("model") ? [modelFix] : []), ...(has("effort") ? [`node scripts/configure-codex.mjs --effort ${EXECUTOR_EFFORT}`] : [])];
+  return warn(problems.map((p) => p.text).join("; "), fixes.join("; and "));
 }
 
 // The value of a top-level string key in TOML: only lines before the first
@@ -299,7 +342,7 @@ function checkCodexConfig() {
         id: "codex-config",
         status: "warn",
         summary: "keep-awake is off: a sleeping laptop kills long jobs",
-        fix: "node scripts/configure-codex.mjs --model gpt-6-astra --effort ultra (docs/LESSONS.md #9)",
+        fix: "node scripts/configure-codex.mjs (turns on keep-awake only; codex-model covers the model; docs/LESSONS.md #9)",
       };
 }
 

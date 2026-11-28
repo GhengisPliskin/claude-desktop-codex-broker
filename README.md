@@ -1,34 +1,34 @@
 # Claude Desktop Codex Broker
 
-Delegate coding tasks from Claude (Cowork / Claude Desktop / Claude Code) to OpenAI's Codex CLI (GPT-6 Astra by default, GPT-6 Sol as the relief executor) — with Claude planning and quality-controlling, Codex implementing, and a hardened broker handling everything the Codex sandbox cannot.
+Delegate coding tasks from Claude (Cowork / Claude Desktop / Claude Code) to OpenAI's Codex CLI (the newest Astra model by default, the newest Sol as the relief executor) — with Claude planning and quality-controlling, Codex implementing, and a hardened broker handling everything the Codex sandbox cannot.
 
 Codex usage bills to your ChatGPT plan; orchestration runs on your Claude plan. The two AIs cross-check each other: uncorrelated errors are the point.
 
 ```mermaid
 flowchart LR
     A[Claude - cloud\nplans, reviews, integrates] -->|MCP tools via\ndesktop bridge| B[Codex Broker\nMCPB extension, unsandboxed]
-    B -->|spawns| C[Codex CLI sandbox\nGPT-6 Astra implements and commits]
+    B -->|spawns| C[Codex CLI sandbox\nnewest Astra implements and commits]
     B -->|git push / pull\ngh repo create| D[(GitHub)]
     A -->|clone and verify| D
 ```
 
 ## Model roles
 
-The delegation skill pins each role to the **newest** model of a line, not to a version number (standing hierarchy, ratified 2026-08-06, amended 2026-09-08 and 2026-09-27). Full text and rationale: [skill/SKILL.md](skill/SKILL.md#model-hierarchy-standing-ratified-2026-08-06-amended-2026-09-08-2026-09-27).
+The delegation skill gives each role to the **newest** model of a line, never to a version number, so nothing here changes when a new model ships (standing hierarchy, ratified 2026-08-06, amended 2026-09-08, 2026-09-27 and 2026-11-26). Full text and rationale: [skill/SKILL.md](skill/SKILL.md#model-hierarchy).
 
 | Model | Tier | Role | Effort | When |
 |---|---|---|---|---|
-| Claude Fable, latest (Fable 5.1) | Overlord | Normative rulings, contract changes, phase-boundary review, final accountability. Verdict outranks everything. | High | Boundaries and rulings. Never routine execution. |
-| Claude Opus, latest (Opus 5.5) | Default orchestrator | Runs sessions: scopes tasks, writes delegation prompts, runs the gates, merges. | High | Every ordinary execution session. Contract questions go to Fable. |
-| Codex catalog's top model (GPT-6 Astra) | Executor and adversarial reviewer | Attacks the orchestrator's plans before build. Implements bounded tasks. Reviews Claude-authored code. | `ultra` for reviews and batches; `max` for scoped implementation, via per-call `reasoning_effort` | Default for every delegation. |
-| Codex catalog's workhorse model (GPT-6 Sol) | Relief executor | Bounded mechanical implementation when Astra quota is short. Fallback if Astra access lapses. Lint-grade second pass on Astra diffs. | `max` | Per-call `model` override only. Never the global default while Astra is available. Never long-horizon work until evaluated. |
-| GPT-6 Luna, the GPT-5.x line | Unassigned | Still in the Codex catalog, which calls the 5.x models "older"; GPT-5.5 retires 2026-10-14. | n/a | Do not use. |
+| Claude Fable, latest | Overlord | Normative rulings, contract changes, phase-boundary review, final accountability. Verdict outranks everything. | High | Boundaries and rulings. Never routine execution. |
+| Claude Opus, latest | Default orchestrator | Runs sessions: scopes tasks, writes delegation prompts, runs the gates, merges. | High | Every ordinary execution session. Contract questions go to Fable. |
+| Newest Astra in Codex's catalog (`astra`) | Executor and adversarial reviewer | Attacks the orchestrator's plans before build. Implements bounded tasks. Reviews Claude-authored code. | `ultra` for reviews and batches; `max` for scoped implementation, via per-call `reasoning_effort` | Default for every delegation. |
+| Newest Sol in Codex's catalog (`sol`) | Relief executor | Bounded mechanical implementation when Astra quota is short. Fallback if Astra access lapses. Lint-grade second pass on Astra diffs. | `max` | Per-call `model: "sol"` only. Never the global default while Astra is available. Never long-horizon work until evaluated. |
+| Every other line (Luna, Terra, the GPT-5.x models) | Unassigned | Still in the Codex catalog; no role until evaluated here. | n/a | Do not use. |
 
 **Keeping each role on the newest model.** The skill starts every session by checking its own model and effort against this table, and `node scripts/doctor.mjs` (or `/codex-broker:setup`) checks the settings that make it automatic:
 
 - **Claude Code:** `"model": "opus"` in `~/.claude/settings.json`. The alias always moves to the newest Opus; a full id such as `claude-opus-5-5` stays pinned. Use `/model fable` for a Fable session.
 - **Effort:** saved per model under `modelSettings`, so each new Opus or Fable starts at its own default (Opus 5.5 starts at Medium). On a new model run `/effort high` once and press Enter. The doctor can only check the running model's effort when told which model that is: `/codex-broker:setup` passes it, or run `node scripts/doctor.mjs --claude-model <id>`.
-- **Codex:** `codex-model` compares the executor (`CODEX_MODEL` if set, else `model` in `~/.codex/config.toml`) with the top of Codex's own catalog, checks the default effort is `ultra`, and names the relief model (the next-ranked one), so it's never hardcoded. Switch with `node scripts/configure-codex.mjs --model <id> --effort ultra`. Run the doctor on the machine that runs Codex.
+- **Codex:** `codex-model` checks that the executor (`CODEX_MODEL` if set, else `model` in `~/.codex/config.toml`) is the newest Astra in Codex's own catalog and that the default effort is `ultra`, and names the newest Sol as the relief model. "Newest" means the version in the model id (6.2 beats 6.1 beats 6), not the catalog's order, which can rank Sol above Astra. When a newer Astra ships, the doctor says so and `node scripts/configure-codex.mjs --model astra --effort ultra` writes its exact id into `config.toml`; nothing in this repo changes. Run the doctor on the machine that runs Codex.
 - **Desktop chat and Cowork:** pick the model in the app; no setting reaches them, so the skill's own check is what catches a wrong model there.
 
 **Fable-coding gate.** Fable's context is the scarcest resource in the loop, and the user plans it. Fable writes code only with the user's explicit, per-task permission, asked in chat before the first edit. When Astra fails a hard task the fallback order is a tighter `codex_resume`, then a narrower fresh delegation, then asking the user whether Fable takes it over. Sol is never the fallback for hard tasks.
@@ -94,11 +94,11 @@ Clone the repo, open Claude Code inside it, and say: **"Set up the Codex broker 
 
 Doing it by hand instead (commands run from the repo root):
 
-1. **Prerequisites.** Node ≥ 18.18 and git on `PATH`. Codex CLI ≥ 0.153.1 (the first build that accepts `gpt-6-astra`): `npm install -g @openai/codex@latest`, then run `codex login` yourself — it is interactive and bills to your ChatGPT plan or API key. On Windows, also set up Codex's sandbox once, from an **administrator** PowerShell: `& "$env:APPDATA\npm\codex.cmd" sandbox setup --elevated --current-user`, then close that window; `codex doctor` should then show `sandbox backend elevated` and `sandbox provisioning complete`. Without it Codex can answer but can't run a single command. The GitHub CLI (`gh auth login`) is optional; only the `gh_*` tools need it.
+1. **Prerequisites.** Node ≥ 18.18 and git on `PATH`. Codex CLI ≥ 0.153.1 (the first build with an Astra model): `npm install -g @openai/codex@latest`, then run `codex login` yourself — it is interactive and bills to your ChatGPT plan or API key. On Windows, also set up Codex's sandbox once, from an **administrator** PowerShell: `& "$env:APPDATA\npm\codex.cmd" sandbox setup --elevated --current-user`, then close that window; `codex doctor` should then show `sandbox backend elevated` and `sandbox provisioning complete`. Without it Codex can answer but can't run a single command. The GitHub CLI (`gh auth login`) is optional; only the `gh_*` tools need it.
 2. **Server dependencies.** `npm ci --prefix server` (the MCP server won't start without it).
 3. **Register the server.** Inside this repo, `.mcp.json` does it; approve the `codex-broker` project server when Claude Code asks. To use it from any directory: `claude mcp add --scope user codex-broker -- node "<absolute path>\server\server.mjs"`.
 4. **Install the skill.** Copy `skill/` to `~/.claude/skills/codex-delegation` (replace any older copy).
-5. **Configure Codex.** `node scripts/configure-codex.mjs --model gpt-6-astra --effort ultra` turns on keep-awake and sets the model and effort defaults, after backing up `~/.codex/config.toml`. Check the result with `--verify`.
+5. **Configure Codex.** `node scripts/configure-codex.mjs --model astra --effort ultra` turns on keep-awake and sets the effort default and the model default (the newest Astra's exact id, looked up in Codex's catalog), after backing up `~/.codex/config.toml`. If it says the catalog is missing, run `codex debug models` once and retry. Check the result with `--verify`.
 6. **Verify.** `cd server && node test/run-tests.mjs` should report `0 failed`. Restart Claude Code, confirm the fifteen `mcp__codex-broker__*` tools are listed, then run `codex_task` with the prompt "Reply with exactly: READY". Seeing `READY` means Codex resolves and authenticates. Then check that it can run commands: a read-only `codex_task` asking it to run `git --version` and reply with the output. "blocked by policy" means the Windows sandbox from step 1 isn't set up.
 
 More detail, including how to add Claude Code next to an existing Desktop install: [docs/INSTALL-CLAUDE-CODE.md](docs/INSTALL-CLAUDE-CODE.md).

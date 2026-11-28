@@ -72,9 +72,11 @@ A literal absolute path also works when registering from outside the clone.
 3. Register the server (project scope comes free via `.mcp.json`; user scope
    via the `claude mcp add` command above).
 4. Copy `skill/` to `~/.claude/skills/codex-delegation/`.
-5. `node scripts/configure-codex.mjs --model gpt-6-astra --effort ultra`. It
-   backs up `~/.codex/config.toml` before writing and leaves every other line
-   alone; `--verify` reports the current state without writing.
+5. `node scripts/configure-codex.mjs --model astra --effort ultra`. It writes
+   the newest Astra's exact id from Codex's catalog (run `codex debug models`
+   once if it says the catalog is missing), backs up `~/.codex/config.toml`
+   before writing, and leaves every other line alone; `--verify` reports the
+   current state without writing.
 6. Verify: `cd server && node test/run-tests.mjs` → `0 failed`. Restart Claude Code,
    confirm the tools are listed, then run a `codex_task` smoke test
    ("Reply with exactly: READY") and a read-only one that runs `git --version`.
