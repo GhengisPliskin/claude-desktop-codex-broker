@@ -15,13 +15,15 @@
 #
 # Options:
 #   -SkipSandbox   don't offer the administrator sandbox setup
-#   -Model <id>    Codex default model (default gpt-6-astra)
+#   -Model <name>  Codex default model: a line name (astra, sol) resolves to that
+#                  line's newest model in Codex's catalog, or an exact id
+#                  (default astra)
 #   -Effort <lvl>  Codex default reasoning effort (default ultra)
 
 [CmdletBinding()]
 param(
   [switch]$SkipSandbox,
-  [string]$Model = 'gpt-6-astra',
+  [string]$Model = 'astra',
   [string]$Effort = 'ultra'
 )
 
@@ -190,6 +192,16 @@ if ($sandboxOk) {
 }
 
 Step 'Codex config (keep-awake, model, effort)'
+# A line name resolves from Codex's model catalog, which a fresh install has not
+# fetched yet. `codex debug models` fetches it (and refreshes a stale one). If
+# that fails, stop rather than pin whatever older catalog is on disk. An exact
+# id needs no catalog.
+if ($Model -cin @('astra', 'sol')) {
+  $catalog = Invoke-Native $codexCmd @('debug', 'models')
+  if (-not $catalog.Ok) {
+    throw "codex debug models failed (exit $($catalog.Code)), so the newest $Model can't be looked up. Fix Codex's connection and re-run, or pass -Model <exact id>."
+  }
+}
 $cfg = Invoke-Native node @((Join-Path $repo 'scripts\configure-codex.mjs'), '--model', $Model, '--effort', $Effort)
 Info ($cfg.Out -replace "`n", "`n    ")
 if (-not $cfg.Ok) { throw 'configure-codex failed' }

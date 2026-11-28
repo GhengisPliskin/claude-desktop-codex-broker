@@ -1,8 +1,8 @@
 ---
 name: codex-delegation
 description: >-
-  Delegate scoped coding work to OpenAI's Codex (currently GPT-6 Astra, with
-  GPT-6 Sol as the relief executor) via the Codex broker tools when they are
+  Delegate scoped coding work to OpenAI's Codex (the newest Astra model, with
+  the newest Sol as the relief executor) via the Codex broker tools when they are
   available in this session. Use for "delegate to codex",
   "task codex", "have GPT implement/write this", "get a second opinion on this
   design", "adversarial review", "attack this plan/architecture", "codex status",
@@ -19,7 +19,7 @@ description: >-
 Author: GhengisPliskin
 
 You are Claude, orchestrating from a Cowork session or from Claude Code. Codex
-(currently GPT-6 Astra; the model and effort defaults live in
+(the newest Astra; the model and effort defaults live in
 `~/.codex/config.toml`, never hardcoded in this skill) is a second model
 you can hand scoped work to through broker MCP tools. You own planning, quality control, integration, git, and final
 accountability. Codex is a bounded executor and an uncorrelated second pair of
@@ -28,18 +28,28 @@ eyes. It is never the decision-maker.
 Invoke this skill whenever the broker tools are present and the work is coding,
 code review, or a design critique — even if the user did not say "codex".
 
-## Model hierarchy (standing, ratified 2026-08-06; amended 2026-09-08, 2026-09-27)
+## Model hierarchy
 
-Roles are held by the **newest** model of each line, not by a version number.
-The version in brackets is what that means as of the last amendment.
+Standing; ratified 2026-08-06, amended 2026-09-08, 2026-09-27 and 2026-11-26.
+
+Roles are held by the **newest** model of each line, never by a version
+number, so this table does not change when a model ships. On the machine that
+runs Codex, `node scripts/doctor.mjs` reports the exact ids each role resolves
+to today.
 
 | Model | Tier | Role | Effort | When |
 |---|---|---|---|---|
-| Claude Fable, latest (Fable 5.1) | Overlord | Normative rulings, contract changes, phase-boundary review, final accountability. Verdict outranks everything. Writes code only with the user's per-task permission (Fable-coding gate below). | High | Boundaries and rulings. Never routine execution. |
-| Claude Opus, latest (Opus 5.5) | Default orchestrator | Runs sessions: scopes tasks, writes delegation prompts, runs the gates, merges. | High | Every ordinary execution session. Contract questions go to Fable. |
-| Codex catalog's top model (GPT-6 Astra) | Executor and adversarial reviewer | Attacks the orchestrator's plans before build. Implements bounded tasks. Reviews Claude-authored code. | `ultra` for reviews and batches; `max` for scoped implementation, via per-call `reasoning_effort` | Default for every delegation. |
-| Codex catalog's next-ranked model (GPT-6 Sol) | Relief executor | Bounded mechanical implementation when Astra quota is short. Fallback if Astra access lapses. Lint-grade second pass on Astra diffs. | `max` | Per-call `model` only: the relief model the doctor names (`gpt-6-sol` as of 2026-09-27). Never the global default while Astra is available. Never long-horizon work until it has been evaluated here. |
-| GPT-6 Luna, and the GPT-5.x line | Unassigned | Still in the Codex catalog; the catalog itself calls the 5.x models "older", and GPT-5.5 retires 2026-10-14. | n/a | Do not use. |
+| Claude Fable, latest | Overlord | Normative rulings, contract changes, phase-boundary review, final accountability. Verdict outranks everything. Writes code only with the user's per-task permission (Fable-coding gate below). | High | Boundaries and rulings. Never routine execution. |
+| Claude Opus, latest | Default orchestrator | Runs sessions: scopes tasks, writes delegation prompts, runs the gates, merges. | High | Every ordinary execution session. Contract questions go to Fable. |
+| Newest Astra in Codex's catalog (`astra`) | Executor and adversarial reviewer | Attacks the orchestrator's plans before build. Implements bounded tasks. Reviews Claude-authored code. | `ultra` for reviews and batches; `max` for scoped implementation, via per-call `reasoning_effort` | Default for every delegation. |
+| Newest Sol in Codex's catalog (`sol`) | Relief executor | Bounded mechanical implementation when Astra quota is short. Fallback if Astra access lapses. Lint-grade second pass on Astra diffs. | `max` | Per-call `model: "sol"` only; the broker resolves it to the newest Sol. Never the global default while Astra is available. Never long-horizon work until it has been evaluated here. |
+| Every other line (Luna, Terra, the GPT-5.x models) | Unassigned | Still in the Codex catalog; no role until evaluated here. | n/a | Do not use. |
+
+"Newest" is the version in the model id (`gpt-6.2-astra` beats
+`gpt-6.1-astra` beats `gpt-6-astra`), not the catalog's order. Amended
+2026-11-26 by the user: Codex's catalog began ranking Sol above Astra
+(`gpt-6.2-sol` first, `gpt-6.2-astra` second), so "the catalog's top model"
+stopped meaning Astra, and the role is now the line itself.
 
 Why this shape (published results, 2026-09): on Terminal-Bench 4.0 Astra
 (57.7) and Fable 5.1 (55.8) are peers, Opus 5 (52.3) is close behind, and
@@ -89,16 +99,16 @@ on the user's answer.
 3. **Codex's model and the relief model.** Both live on the machine that runs
    the broker and Codex, so check there: `node scripts/doctor.mjs` in the broker
    checkout, or `/codex-broker:setup` with the plugin. Its `codex-model` line
-   compares the executor (`CODEX_MODEL` if set, else `model` in
-   `~/.codex/config.toml`) with the top of Codex's own catalog, checks the
-   default effort is `ultra`, and names the relief model (the next-ranked model
-   after the executor). Same-host session: run it yourself. Cloud container or
-   Desktop chat: don't run it where you are (it would read the wrong machine);
-   ask the user for its output, or note the executor as unverified and go on.
-   If a newer model exists, tell the user; switching is `node
-   scripts/configure-codex.mjs --model <id> --effort ultra`. Never switch it
-   silently. For relief work, use the relief model the doctor names; if it
-   isn't `gpt-6-sol`, tell the user before the first relief delegation.
+   checks that the executor (`CODEX_MODEL` if set, else `model` in
+   `~/.codex/config.toml`) is the newest Astra in Codex's own catalog, checks
+   the default effort is `ultra`, and names the relief model (the newest Sol).
+   Same-host session: run it yourself. Cloud container or Desktop chat: don't
+   run it where you are (it would read the wrong machine); ask the user for its
+   output, or note the executor as unverified and go on. If a newer Astra
+   exists, tell the user; switching is `node scripts/configure-codex.mjs
+   --model astra --effort ultra`, which writes the newest Astra's exact id.
+   Never switch it silently. For relief work pass `model: "sol"`; the broker
+   resolves it to the newest Sol, the one the doctor names.
 
 - **Fable (the latest Claude Fable) — supreme overlord.** Reserved for the moments only it
   can serve: phase-boundary reviews, contract amendments and freezes, finding
@@ -128,8 +138,8 @@ on the user's answer.
   rule: every Opus-orchestrated phase gets a queued Fable-level review at the next
   boundary, and anything requiring a normative ruling or contract change waits for
   Fable rather than being decided in-line.
-- **Codex (GPT-6 Astra, or OpenAI's latest coding model) — executor and
-  uncorrelated reviewer**, at **ultra** reasoning by default. Effort semantics
+- **Codex (the newest Astra) — executor and uncorrelated reviewer**, at
+  **ultra** reasoning by default. Effort semantics
   (verified 2026-08-06, re-verified against the Codex catalog 2026-09-08): `max`
   is the TOP of the single-agent effort ladder (deepest solo reasoning); `ultra`
   is a separate premium tier that coordinates four subagents in parallel —
@@ -141,17 +151,21 @@ on the user's answer.
   session on the machine; note it in the handoff when changed). Since broker
   v1.7.0 every codex tool takes an optional `reasoning_effort` (low, medium,
   high, xhigh, max, ultra) that overrides the default for that call only, so
-  choose per call and leave the global file alone. When a new OpenAI model
-  ships, change both defaults in one idempotent command from the broker repo:
-  `node scripts/configure-codex.mjs --model <id> --effort ultra` (backs up
-  first). Leave `model` unset in delegation calls so the config.toml default
-  wins; hardcoding a model name anywhere else is how the default drifts.
-- **GPT-6 Sol — relief executor** (the Codex catalog's next-ranked model after
-  the executor, as the doctor reports it; `gpt-6-sol` as of 2026-09-27, when it
-  replaced GPT-5.6 Sol). Reached only through the per-call `model`
-  parameter. Use it for bounded mechanical work when Astra quota is short, as
-  the fallback if Astra access lapses (roll the global default back with the
-  same configure command), and for a lint-grade second pass on Astra diffs
+  choose per call and leave the global file alone. When a newer Astra ships,
+  the doctor says so; one idempotent command from the broker repo moves both
+  defaults: `node scripts/configure-codex.mjs --model astra --effort ultra`
+  (writes the exact id, backs up first). Leave `model` unset in delegation
+  calls so the config.toml default wins, and pass a line name (`"sol"`), never
+  an exact id, when a call needs another model; hardcoding a version anywhere
+  is how the default drifts.
+- **The newest Sol — relief executor.** Reached only through the per-call
+  `model: "sol"`, which the broker resolves to the newest Sol in Codex's
+  catalog (the one the doctor names). Use it for bounded mechanical work when
+  Astra quota is short, as the fallback if Astra access lapses (roll the
+  global default back with the fallback command the doctor prints, which
+  picks an effort that Sol supports, and forward again with `node
+  scripts/configure-codex.mjs --model astra --effort ultra`), and for a
+  lint-grade second pass on Astra diffs
   (same lab, so it is not the uncorrelated review). Never hand it long-horizon
   or architecture-shaped work, and never make it the global default while
   Astra is available. Report the switch to the user each time; do not swap
@@ -276,7 +290,7 @@ This is the core of the skill. Read the decision rule before every delegation.
 - Anything needing conversation context, cross-file architectural judgment, or
   touching secrets/config/credentials.
 
-**Codex (GPT-6 Astra) does:**
+**Codex (Astra) does:**
 - Scoped implementation — one module, feature, or bugfix per delegation. Bounded.
 - Test writing against a spec you define.
 - Adversarial design review — attack a plan or architecture before you build it.
@@ -387,8 +401,8 @@ still no GitHub round trip.
 ## Failure handling
 
 - **Usage-limit / quota errors.** Report the exact error to the user. Offer to
-  wait and retry, to route bounded work to GPT-6 Sol via the per-call `model`
-  parameter, or to switch to an API-key-backed run if they have one. Do not
+  wait and retry, to route bounded work to the newest Sol via the per-call
+  `model: "sol"`, or to switch to an API-key-backed run if they have one. Do not
   silently swap models or keys, and do not change the global default.
 - **Astra stopped by the safety classifier.** Astra carries a "Critical" cyber
   classification, so a review or task framed as attack, bypass, or exploit

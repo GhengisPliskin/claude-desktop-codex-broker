@@ -135,7 +135,7 @@ function renderSyncOutcome(kind, job, { timedOut, timeoutSeconds }) {
 // ---------------------------------------------------------------------------
 
 const server = new Server(
-  { name: "codex-broker", version: "1.8.1" },
+  { name: "codex-broker", version: "1.9.0" },
   { capabilities: { tools: {} } }
 );
 
@@ -148,6 +148,13 @@ const EFFORT_PARAM = {
     "`ultra` coordinates four subagents (reviews, multi-finding batches); `max` is the deepest single-agent pass (scoped implementation).",
 };
 
+const MODEL_PARAM = {
+  type: "string",
+  description:
+    "Optional model for this call only. Order: this value, else the broker's CODEX_MODEL env (exact ids only), else `model` in Codex's config.toml ($CODEX_HOME, default ~/.codex). " +
+    "Here, `sol` (relief work) or `astra` (the executor) resolves to that line's newest model in Codex's catalog; any other value is an exact id and passes through.",
+};
+
 const TOOLS = [
   {
     name: "codex_task",
@@ -158,7 +165,7 @@ const TOOLS = [
       properties: {
         prompt: { type: "string", description: "The task/instructions for Codex." },
         cwd: { type: "string", description: "Absolute path to the working directory (must exist)." },
-        model: { type: "string", description: "Optional model override (else CODEX_MODEL env, else codex default)." },
+        model: MODEL_PARAM,
         reasoning_effort: EFFORT_PARAM,
         network: {
           type: "boolean",
@@ -183,7 +190,7 @@ const TOOLS = [
       properties: {
         prompt: { type: "string" },
         cwd: { type: "string", description: "Absolute path to the working directory (must exist)." },
-        model: { type: "string" },
+        model: MODEL_PARAM,
         reasoning_effort: EFFORT_PARAM,
         sandbox: { type: "string", enum: ALLOWED_SANDBOXES, description: `default ${DEFAULT_SANDBOX}` },
         network: { type: "boolean", description: "Allow outbound network for this run. Default false." },
@@ -240,7 +247,7 @@ const TOOLS = [
           description: "Background only. Stall guard: kill the job if its output log stops growing for this many seconds. Default 0 = never.",
         },
         background: { type: "boolean", description: "If true, behaves like codex_start and returns a job_id." },
-        model: { type: "string" },
+        model: MODEL_PARAM,
         reasoning_effort: EFFORT_PARAM,
       },
       required: ["cwd"],
@@ -256,7 +263,7 @@ const TOOLS = [
         thread_id: { type: "string", description: "The Codex session/thread id to resume." },
         prompt: { type: "string" },
         cwd: { type: "string", description: "Absolute path to the working directory (must exist)." },
-        model: { type: "string" },
+        model: MODEL_PARAM,
         reasoning_effort: EFFORT_PARAM,
         timeout_seconds: { type: "number", description: "Max seconds to wait (default 240)." },
       },

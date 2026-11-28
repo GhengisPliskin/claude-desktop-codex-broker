@@ -1,9 +1,9 @@
-# Prompting GPT-6 Astra via Codex
+# Prompting Astra via Codex
 
 How to write the `prompt` you pass to `codex_task`, `codex_start`, `codex_review`,
 and `codex_resume`. Adapted from OpenAI's own GPT-5.x coding-model prompting
-guidance; the techniques are model-family-generic and apply to GPT-6 Astra and
-to GPT-6 Sol when it is used as the relief executor.
+guidance; the techniques are model-family-generic and apply to the newest
+Astra and to the newest Sol when it is used as the relief executor.
 
 ## Core stance
 

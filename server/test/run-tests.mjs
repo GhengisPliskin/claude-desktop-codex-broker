@@ -379,49 +379,95 @@ async function main() {
     assert(custom.fix.includes("D:/cfg/settings.json"), `fix must name the active settings file: ${custom.fix}`);
   });
 
-  await test("doctor compares Codex's configured model with the top of Codex's own catalog", async () => {
+  await test("doctor holds Codex's configured model to the newest Astra in Codex's own catalog", async () => {
     const lv = (...e) => e.map((effort) => ({ effort }));
-    const catalog = {
-      models: [
-        { slug: "gpt-6-sol", display_name: "GPT-6-Sol", priority: 2, visibility: "list", supported_in_api: true, supported_reasoning_levels: lv("low", "max", "ultra") },
-        { slug: "gpt-6-astra", display_name: "GPT-6-Astra", priority: 1, visibility: "list", supported_in_api: true, supported_reasoning_levels: lv("low", "max", "ultra") },
-        { slug: "gpt-hidden", priority: 0, visibility: "hide", supported_in_api: true, supported_reasoning_levels: lv("low") },
-        { slug: "gpt-5.5", priority: 12, visibility: "list", supported_in_api: true, supported_reasoning_levels: lv("low", "xhigh"), upgrade: { retirement_at: "2026-10-14T19:00:00Z" } },
-      ],
-    };
-    const top = codexModelVerdict({ model: "gpt-6-astra", effort: "ultra" }, catalog);
-    assert(top.status === "ok" && top.relief === "gpt-6-sol", `top model at ultra should pass and name the relief model: ${JSON.stringify(top)}`);
+    const m = (slug, priority, levels, extra = {}) => ({ slug, display_name: slug.toUpperCase(), priority, visibility: "list", supported_in_api: true, supported_reasoning_levels: levels, ...extra });
+    const full = lv("low", "max", "ultra");
+    // Sol ranked above Astra, as in Codex's real catalog on 2026-11-26.
+    const catalog = { models: [
+      m("gpt-6.2-sol", 1, full), m("gpt-6.2-astra", 2, full), m("gpt-6-astra", 6, full), m("gpt-6-sol", 7, full),
+      m("gpt-6.3-astra", 0, full, { visibility: "hide" }),
+      m("gpt-6.4-astra", 0, full, { supported_in_api: false }),
+      m("gpt-5.5", 12, lv("low", "xhigh"), { upgrade: { retirement_at: "2026-10-14T19:00:00Z" } }),
+    ] };
+    const top = codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra" }, catalog);
+    assert(top.status === "ok" && top.relief === "gpt-6.2-sol", `newest Astra at ultra should pass and name the newest Sol as relief: ${JSON.stringify(top)}`);
+    assert(/newest Astra/.test(top.summary), `ok summary should say why: ${top.summary}`);
     const warns = [
-      [{ model: "gpt-6-sol", effort: "ultra" }, /newer model available: gpt-6-astra/],
-      [{ model: "gpt-hidden", effort: "low" }, /hidden, unsupported in the API, or unranked/],
-      [{ model: "gpt-6-astra", effort: "low" }, /default effort is low; the hierarchy's default is ultra/],
-      [{ model: "gpt-6-astra", effort: null }, /no default effort/],
-      [{ model: "gpt-6-astra", effort: "ultra", envModel: "gpt-6-sol" }, /CODEX_MODEL=gpt-6-sol overrides.*newer model available/],
+      [{ model: "gpt-6-astra", effort: "ultra" }, /newer Astra available: gpt-6\.2-astra/],
+      [{ model: "gpt-6.2-sol", effort: "ultra" }, /gpt-6\.2-sol is not an Astra model; the newest Astra is gpt-6\.2-astra/],
+      [{ model: "gpt-6.3-astra", effort: "ultra" }, /hidden or unsupported in the API/],
+      [{ model: "gpt-6.4-astra", effort: "ultra" }, /hidden or unsupported in the API/],
+      [{ model: "gpt-6.2-astra", effort: "low" }, /default effort is low; the hierarchy's default is ultra/],
+      [{ model: "gpt-6.2-astra", effort: null }, /no default effort/],
       [{ model: "gpt-5.5", effort: "ultra" }, /effort "ultra" isn't supported.*retires 2026-10-14/],
       [{ model: "gpt-typo", effort: "ultra" }, /not in Codex's catalog/],
-      [{ model: null, effort: "ultra" }, /no model in config.toml/],
+      [{ model: null, effort: "ultra" }, /no model in config.toml; the newest Astra is gpt-6\.2-astra/],
     ];
     for (const [cfg, re] of warns) {
       const v = codexModelVerdict(cfg, catalog);
       assert(v.status === "warn" && re.test(v.summary), `${JSON.stringify(cfg)} -> ${JSON.stringify(v)}`);
+      // The fix names the line, never a version, so it never goes stale.
+      assert(/--model astra --effort ultra/.test(v.fix) && !/gpt-/.test(v.fix), `fix must not hardcode a version: ${v.fix}`);
     }
-    // Unranked or unsupported entries can't win the ranking or pass as the executor.
-    const messy = { models: [
-      { slug: "gpt-unranked", visibility: "list", supported_in_api: true, supported_reasoning_levels: lv("ultra") },
-      { slug: "gpt-noapi", priority: 0, visibility: "list", supported_in_api: false, supported_reasoning_levels: lv("ultra") },
-      { slug: "gpt-old", priority: 12, visibility: "list", supported_in_api: true, supported_reasoning_levels: lv("ultra") },
-      { slug: "gpt-new", priority: 1, visibility: "list", supported_in_api: true, supported_reasoning_levels: lv("ultra") },
-    ] };
-    assert(/newer model available: gpt-new/.test(codexModelVerdict({ model: "gpt-old", effort: "ultra" }, messy).summary), "a missing priority must not poison the ranking");
-    assert(codexModelVerdict({ model: "gpt-unranked", effort: "ultra" }, messy).status === "warn", "an unranked configured model must not pass");
-    assert(codexModelVerdict({ model: "gpt-noapi", effort: "ultra" }, messy).status === "warn", "an API-unsupported configured model must not pass");
-    assert(codexModelVerdict({ model: "gpt-6-astra", effort: "ultra" }, { models: [{ ...catalog.models[1], supported_reasoning_levels: [] }] }).status === "warn", "missing effort data must not verify");
-    assert(codexModelVerdict({ model: "gpt-6-astra", effort: "ultra" }, null).status === "warn", "missing catalog warns");
+    // CODEX_MODEL takes exact ids only (the broker rejects a line name there, which would follow new models silently).
+    for (const envModel of ["astra", "sol"]) {
+      const v = codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra", envModel }, catalog);
+      assert(v.status === "warn" && new RegExp(`CODEX_MODEL=${envModel} is a line name`).test(v.summary), `CODEX_MODEL=${envModel} -> ${JSON.stringify(v)}`);
+      assert(/remove CODEX_MODEL/.test(v.fix) && /gpt-6\.2-astra/.test(v.fix), `fix must offer removal or the exact id read from the catalog: ${v.fix}`);
+    }
+    // An exact CODEX_MODEL is checked like config.toml. Its model fix targets CODEX_MODEL; effort still lives in config.toml.
+    const envOld = codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra", envModel: "gpt-6-astra" }, catalog);
+    assert(envOld.status === "warn" && /CODEX_MODEL=gpt-6-astra.*newer Astra available: gpt-6\.2-astra/.test(envOld.summary), `old Astra in CODEX_MODEL: ${JSON.stringify(envOld)}`);
+    assert(/CODEX_MODEL/.test(envOld.fix) && !/--model/.test(envOld.fix), `config.toml can't fix a CODEX_MODEL override: ${envOld.fix}`);
+    const envNewest = codexModelVerdict({ model: "gpt-6-astra", effort: "ultra", envModel: "gpt-6.2-astra" }, catalog);
+    assert(envNewest.status === "ok" && /via CODEX_MODEL/.test(envNewest.summary), `the newest Astra in CODEX_MODEL must pass, not warn forever: ${JSON.stringify(envNewest)}`);
+    const envEffort = codexModelVerdict({ model: "gpt-6.2-astra", effort: "max", envModel: "gpt-6.2-astra" }, catalog);
+    assert(envEffort.status === "warn" && /configure-codex\.mjs --effort ultra/.test(envEffort.fix) && !/CODEX_MODEL/.test(envEffort.fix), `effort is fixed in config.toml even when CODEX_MODEL is set: ${envEffort.fix}`);
+    // No Astra listed (access lapsed): warn, still name the relief, and leave the fallback to the user.
+    const solOnly = codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra" }, { models: [m("gpt-6.2-sol", 1, full)] });
+    assert(solOnly.status === "warn" && /lists no Astra model/.test(solOnly.summary) && solOnly.relief === "gpt-6.2-sol", `no-Astra catalog: ${JSON.stringify(solOnly)}`);
+    assert(/ask the user/.test(solOnly.fix) && /--model sol --effort ultra/.test(solOnly.fix), `no-Astra fix must leave the switch to the user: ${solOnly.fix}`);
+    // The fallback is offered only when it can run, at an effort the Sol supports.
+    const solMax = codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra" }, { models: [m("gpt-6.2-sol", 1, lv("low", "max"))] });
+    assert(/--model sol --effort max/.test(solMax.fix), `fallback effort must be one the Sol supports: ${solMax.fix}`);
+    const solNoLevels = codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra" }, { models: [m("gpt-6.2-sol", 1, [])] });
+    assert(/--model sol/.test(solNoLevels.fix) && !/--effort/.test(solNoLevels.fix) && /no effort levels/.test(solNoLevels.fix), `an unverifiable effort must not be offered: ${solNoLevels.fix}`);
+    const terraOnly = codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra" }, { models: [m("gpt-6.1-terra", 1, full)] });
+    assert(terraOnly.status === "warn" && /lists no Astra model/.test(terraOnly.summary) && terraOnly.relief === null && !/--model sol/.test(terraOnly.fix), `no Sol, no fallback offer: ${JSON.stringify(terraOnly)}`);
+    // An Astra that is listed but not usable through the API is not "no Astra": no global switch is offered.
+    const astraNoApi = codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra" }, { models: [m("gpt-6.2-astra", 2, full, { supported_in_api: false }), m("gpt-6.2-sol", 1, full)] });
+    assert(astraNoApi.status === "warn" && /Astra is listed but not available through the API/.test(astraNoApi.summary) && !/--model sol/.test(astraNoApi.fix), `listed-but-unusable Astra: ${JSON.stringify(astraNoApi)}`);
+    assert(codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra" }, { models: [m("gpt-6.2-astra", 1, [])] }).status === "warn", "missing effort data must not verify");
+    assert(codexModelVerdict({ model: "gpt-6.2-astra", effort: "ultra" }, null).status === "warn", "missing catalog warns");
     // config.toml is read as TOML: top-level keys only, comments ignored, both string forms.
     assert(tomlTopLevelString(`model = 'gpt-6-sol' # change to "gpt-6-astra" later`, "model") === "gpt-6-sol", "a comment must not supply the value");
     assert(tomlTopLevelString(`model_reasoning_effort = "ultra"\nmodel = "gpt-6-astra"`, "model") === "gpt-6-astra", "basic string, key order");
     assert(tomlTopLevelString(`[profiles.fast]\nmodel = "gpt-6-luna"`, "model") === null, "a table-scoped key is not the top-level model");
     assert(tomlTopLevelString(`# model = "x"\nmodel="gpt-6-astra"`, "model") === "gpt-6-astra", "commented-out line ignored");
+  });
+
+  await test("newestInLine picks each line's newest model by version, not by catalog priority", async () => {
+    const { newestInLine } = await import("../lib/models.mjs");
+    const m = (slug, priority, extra = {}) => ({ slug, priority, visibility: "list", supported_in_api: true, ...extra });
+    // Shape of Codex's real catalog on 2026-11-26: Sol ranked above Astra.
+    const catalog = { models: [
+      m("gpt-6.2-sol", 1), m("gpt-6.2-astra", 2), m("gpt-6.1-terra", 3), m("gpt-reserve", 4, { visibility: "hide" }),
+      m("gpt-6.1-sol", 5), m("gpt-6-astra", 6), m("gpt-6-sol", 7), m("gpt-5.6-sol", 9),
+    ] };
+    assert(newestInLine(catalog, "astra") === "gpt-6.2-astra", `astra: ${newestInLine(catalog, "astra")}`);
+    assert(newestInLine(catalog, "sol") === "gpt-6.2-sol", `sol: ${newestInLine(catalog, "sol")}`);
+    assert(newestInLine(catalog, "luna") === null, "a line with no listed model resolves to null");
+    assert(newestInLine(null, "astra") === null, "no catalog resolves to null");
+    // Versions compare numerically per component, so 6.10 is newer than 6.2.
+    assert(newestInLine({ models: [m("gpt-6.2-astra", 1), m("gpt-6.10-astra", 9)] }, "astra") === "gpt-6.10-astra", "6.10 must beat 6.2");
+    assert(newestInLine({ models: [m("gpt-7-astra", 9), m("gpt-6.9-astra", 1)] }, "astra") === "gpt-7-astra", "7 must beat 6.9");
+    // Hidden, API-unsupported, and variant slugs never stand in for the line.
+    const tricky = { models: [
+      m("gpt-6-astra", 9), m("gpt-6.3-astra", 1, { visibility: "hide" }), m("gpt-6.4-astra", 1, { supported_in_api: false }),
+      m("gpt-6.5-astra-mini", 1), m("gpt-6.6-ASTRA", 1),
+    ] };
+    assert(newestInLine(tricky, "astra") === "gpt-6-astra", `tricky: ${newestInLine(tricky, "astra")}`);
   });
 
   await runWindowsResolutionTests();
@@ -732,6 +778,47 @@ async function main() {
     assert(metaBg.argv.includes('model_reasoning_effort="ultra"'), `background review lacks override: ${metaBg.argv.join(" ")}`);
   });
 
+  await test("model line names (astra, sol) reach codex as that line's newest exact id; anything else passes through", async () => {
+    const home = fs.mkdtempSync(path.join(tmpRoot, "codex-home-"));
+    const m = (slug, priority) => ({ slug, priority, visibility: "list", supported_in_api: true });
+    // The older Sol is ranked first, so priority order would pick the wrong one. No Astra is listed.
+    fs.writeFileSync(path.join(home, "models_cache.json"), JSON.stringify({ models: [m("gpt-6.1-sol", 1), m("gpt-6.2-sol", 5)] }));
+    const jobCount = () => fs.readdirSync(path.join(brokerHome, "jobs")).length;
+    // What the mock codex child actually received, from its own reply.
+    const received = (r) => /Model=(\S+)/.exec(r.text)?.[1];
+    const lineClient = new Client({ ...childEnv, CODEX_HOME: home, CODEX_MODEL: "sol" });
+    try {
+      await lineClient.initialize();
+      const run = (args) => lineClient.call("codex_task", { prompt: "line check", cwd: workDir, ...args });
+      // CODEX_MODEL is the default, and the default stays pinned: a line name there would follow new models silently.
+      let before = jobCount();
+      const envLine = await run({});
+      assert(envLine.isError && /Invalid request: CODEX_MODEL must be an exact model id/.test(envLine.text), `CODEX_MODEL=sol must be rejected: ${envLine.text}`);
+      assert(jobCount() === before, "a rejected CODEX_MODEL must not create a job");
+      assert(received(await run({ model: "sol" })) === "gpt-6.2-sol", "model: sol must resolve to the newest Sol (the param wins over CODEX_MODEL)");
+      assert(received(await run({ model: "gpt-6-sol" })) === "gpt-6-sol", "an exact id must pass through");
+      assert(received(await run({ model: "mistral" })) === "mistral", "an all-lowercase exact id (custom provider) must pass through");
+      before = jobCount();
+      const bad = await run({ model: "astra" });
+      assert(bad.isError && /Invalid request: no listed astra model/.test(bad.text), `a line with no listed model must be rejected: ${bad.text}`);
+      assert(jobCount() === before, "a rejected call must not create a job");
+      // The catalog is read per call, so a refreshed one is picked up at once.
+      fs.writeFileSync(path.join(home, "models_cache.json"), JSON.stringify({ models: [m("gpt-6.2-astra", 2), m("gpt-6-astra", 1), m("gpt-6.2-sol", 5)] }));
+      assert(received(await run({ model: "astra" })) === "gpt-6.2-astra", "model: astra must reach codex as the newest Astra");
+    } finally {
+      lineClient.close();
+    }
+    // The codex child runs in the project dir, so a relative CODEX_HOME would name another folder there.
+    const relClient = new Client({ ...childEnv, CODEX_HOME: "relative-codex-home" });
+    try {
+      await relClient.initialize();
+      const rel = await relClient.call("codex_task", { prompt: "x", cwd: workDir, model: "sol" });
+      assert(rel.isError && /CODEX_HOME must be an absolute path/.test(rel.text), `relative CODEX_HOME must be rejected for a line name: ${rel.text}`);
+    } finally {
+      relClient.close();
+    }
+  });
+
   await test("meta.json survives concurrent rewrites: readJsonSafe never sees a partial file", async () => {
     // CI caught `Unexpected end of JSON input` reading meta.json while the
     // broker rewrote it. A second process reads through readJsonSafe in a
@@ -922,6 +1009,31 @@ async function main() {
     assert(!/^model_provider =/m.test(off.text) && /\[model_providers\.chatgpt_http\]/.test(off.text), "no-https-only wrong");
     const empty = applyChanges("", { httpsOnly: null, model: null, effort: null, verify: false });
     assert(/^\[features\]\nprevent_idle_sleep = true\n$/m.test(empty.text.replace(/^\n+/, "")), `empty file wrong:\n${JSON.stringify(empty.text)}`);
+  });
+
+  await test("configure-codex --model astra|sol writes that line's newest exact id from Codex's catalog", async () => {
+    const home = fs.mkdtempSync(path.join(tmpRoot, "codex-home-"));
+    const m = (slug, priority) => ({ slug, priority, visibility: "list", supported_in_api: true });
+    const cache = path.join(home, "models_cache.json");
+    fs.writeFileSync(cache, JSON.stringify({ models: [m("gpt-6.2-sol", 1), m("gpt-6.2-astra", 2), m("gpt-6-astra", 6)] }));
+    const script = path.join(HERE, "..", "..", "scripts", "configure-codex.mjs");
+    const run = (...args) => spawnSync(process.execPath, [script, ...args], { env: { ...process.env, CODEX_HOME: home }, encoding: "utf8" });
+    const model = () => /^model = "([^"]*)"$/m.exec(fs.readFileSync(path.join(home, "config.toml"), "utf8"))?.[1];
+    const a = run("--model", "astra", "--effort", "ultra");
+    assert(a.status === 0 && model() === "gpt-6.2-astra", `astra: ${a.status} ${a.stderr} -> ${model()}`);
+    assert(/astra -> gpt-6\.2-astra/.test(a.stdout), `must say which id it chose: ${a.stdout}`);
+    const s = run("--model", "sol");
+    assert(s.status === 0 && model() === "gpt-6.2-sol", `sol: ${s.stderr} -> ${model()}`);
+    const exact = run("--model", "gpt-6-astra");
+    assert(exact.status === 0 && model() === "gpt-6-astra", `an exact id must pass through: ${exact.stderr} -> ${model()}`);
+    fs.writeFileSync(cache, JSON.stringify({ models: [m("gpt-6.2-astra", 2)] }));
+    const none = run("--model", "sol");
+    assert(none.status === 2 && /no listed sol model/.test(none.stderr) && model() === "gpt-6-astra", `a line with no listed model must fail and leave config alone: ${none.status} ${none.stderr}`);
+    fs.rmSync(cache);
+    const noCache = run("--model", "astra");
+    assert(noCache.status === 2 && /models_cache\.json/.test(noCache.stderr) && model() === "gpt-6-astra", `missing catalog must fail loudly: ${noCache.status} ${noCache.stderr}`);
+    const exactNoCache = run("--model", "mistral");
+    assert(exactNoCache.status === 0 && model() === "mistral", `an exact id needs no catalog, even all-lowercase: ${exactNoCache.stderr} -> ${model()}`);
   });
 
   await test("job-forensics buckets errors, correlates host events, and finds jobs across homes", async () => {

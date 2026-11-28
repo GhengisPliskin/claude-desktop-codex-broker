@@ -88,7 +88,7 @@ applies. Values are validated against the allowlist before anything is spawned.
 
 | Var | Effect |
 | --- | --- |
-| `CODEX_MODEL` | Default model when a call omits `model` (param still wins). |
+| `CODEX_MODEL` | Default model when a call omits `model` (param still wins). Exact ids only: a line name (`astra`, `sol`) is rejected, because the default stays pinned and a line name would follow every new model silently. Pin the default with `scripts/configure-codex.mjs --model astra` instead. (The per-call `model` param does accept line names, resolved from `$CODEX_HOME/models_cache.json`.) |
 | `CODEX_BIN` | Absolute path to the real `codex` binary (see resolution below). On Windows this must be `codex.exe`, **not** the `codex.cmd` shim. |
 | `CODEX_BROKER_HOME` | Base dir for broker state (default: `~/.codex-broker`). |
 | `CODEX_BROKER_JOBS_DIR` | Relocate the jobs dir wholesale (default: `<CODEX_BROKER_HOME>/jobs`). Useful under Windows MSIX virtualization. |

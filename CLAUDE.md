@@ -16,7 +16,7 @@ failure rather than improvising around it.
 1. **Check prerequisites.** All three must pass before anything else:
    - `node --version` → must be >= 18.18.
    - `codex --version` → Codex CLI present and >= 0.153.1 (the first build
-     with the GPT-6 Astra catalog entry; older CLIs reject the model id). If
+     with an Astra model in its catalog; older CLIs reject the model id). If
      missing or older: `npm install -g @openai/codex@latest`, then the USER
      must run `codex login`
      themselves (interactive; uses their ChatGPT plan or API key). Do not
@@ -52,12 +52,15 @@ failure rather than improvising around it.
    If a copy already exists, replace it — the skill and broker version together.
 
 5. **Configure the Codex CLI.** From the repo root:
-   `node scripts/configure-codex.mjs --model gpt-6-astra --effort ultra`
+   `node scripts/configure-codex.mjs --model astra --effort ultra`
    Idempotent; backs up `~/.codex/config.toml` before any write and preserves
    every other line. It ensures `features.prevent_idle_sleep = true` (a
    sleeping laptop looks like a DNS outage from inside Codex — docs/LESSONS.md
-   #9) and sets the model and reasoning-effort defaults. When a new OpenAI
-   model ships, re-run with the new `--model`; nothing else needs to change.
+   #9) and sets the model and reasoning-effort defaults. `--model astra` is a
+   line name: it writes the newest Astra's exact id from Codex's catalog
+   (`~/.codex/models_cache.json`); if the catalog is missing, run `codex debug
+   models` once. When a newer Astra ships, re-run the same command; nothing in
+   the repo changes.
    Add `--https-only` to route the ChatGPT backend over HTTPS instead of
    WebSockets (skips the reconnect storm; ChatGPT-login auth only). `--verify`
    reports the current state without writing.
@@ -126,13 +129,19 @@ failure rather than improvising around it.
   block into any escalation before proposing a system change.
 - **Model roles and the Fable-coding gate.** `skill/SKILL.md` carries the
   standing hierarchy, by role and always the newest model of each line: the
-  latest Fable rules, the latest Opus orchestrates (both at High effort),
-  Codex's top catalog model (GPT-6 Astra) executes and reviews, and its
-  workhorse model (GPT-6 Sol) is the relief executor reached only through the
-  per-call `model` parameter. The skill checks its own model and effort at the
-  start of a session; `scripts/doctor.mjs` checks the settings (`claude-model`:
-  the `opus` alias and per-model High effort in `~/.claude/settings.json`;
-  `codex-model`: config.toml against Codex's catalog). Fable writes code only
+  latest Fable rules, the latest Opus orchestrates (both at High effort), the
+  newest Astra in Codex's catalog executes and reviews, and the newest Sol is
+  the relief executor reached only through the per-call `model: "sol"`.
+  Never tie a role, setting, or instruction to a model version in the repo
+  (an id may appear only as an example or dated history): line names
+  (`astra`, `sol`) resolve to exact ids in `server/lib/models.mjs`, by the
+  version in the id, not the catalog's order (which ranks Sol above Astra).
+  The default model stays pinned: config.toml and `CODEX_MODEL` hold exact
+  ids only (the broker rejects a line name in `CODEX_MODEL`). The skill checks its
+  own model and effort at the start of a session; `scripts/doctor.mjs` checks
+  the settings (`claude-model`: the `opus` alias and per-model High effort in
+  `~/.claude/settings.json`; `codex-model`: config.toml against the newest
+  Astra in Codex's catalog). Fable writes code only
   with the user's explicit per-task permission, asked before the first edit, so
   the user can plan Fable context. Doc, config, and one-line edits are not
   gated.

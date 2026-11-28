@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { isLineName, resolveModelName } from "./models.mjs";
+
 export const ALLOWED_SANDBOXES = ["read-only", "workspace-write"];
 export const DEFAULT_SANDBOX = "workspace-write";
 // Codex reasoning-effort ladder (verified against the Codex model catalog,
@@ -186,11 +188,36 @@ export function validateCwd(value) {
 }
 
 // Model precedence: explicit param > CODEX_MODEL env > null (codex default).
+// A per-call line name ("astra", "sol") becomes that line's newest exact id
+// from Codex's catalog (v1.9.0, lib/models.mjs), so callers never hardcode a
+// version. CODEX_MODEL is the default, and the default stays pinned to an
+// exact id (config.toml's rule too): a line name there is rejected, because it
+// would move every delegation to each new model without anyone choosing it.
 export function resolveModel(param) {
-  if (typeof param === "string" && param.trim() !== "") return param.trim();
-  const env = process.env.CODEX_MODEL;
-  if (typeof env === "string" && env.trim() !== "") return env.trim();
-  return null;
+  if (typeof param === "string" && param.trim() !== "") return resolveLineName(param.trim());
+  const env = typeof process.env.CODEX_MODEL === "string" ? process.env.CODEX_MODEL.trim() : "";
+  if (env === "") return null;
+  if (isLineName(env)) {
+    throw new ValidationError(
+      `CODEX_MODEL must be an exact model id, not the line name "${env}": the default model stays pinned, and a line name there would ` +
+        `follow every new model silently. Remove CODEX_MODEL so config.toml applies (configure-codex.mjs --model ${env} pins it there), or set an exact id.`
+    );
+  }
+  return env;
+}
+
+function resolveLineName(name) {
+  const home = (process.env.CODEX_HOME || "").trim();
+  if (isLineName(name) && home && !path.isAbsolute(home)) {
+    // The codex child runs in the project dir, where a relative path names a
+    // different folder than the one the broker would read the catalog from.
+    throw new ValidationError(`CODEX_HOME must be an absolute path to resolve the model line "${name}" (got "${home}").`);
+  }
+  try {
+    return resolveModelName(name);
+  } catch (e) {
+    throw new ValidationError(e.message);
+  }
 }
 
 // reasoning_effort (v1.7.0): omitted/empty => null (config.toml default);
